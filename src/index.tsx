@@ -11,7 +11,7 @@ import { GraduatesAboutBody } from "./components/sites/GraduatesTemplate";
 import { ProjectCard } from "./components/ProjectCard";
 import { RichDescription } from "./lib/video-embed";
 import { normalizeSearchText, SEARCH_FIELDS } from "./lib/search";
-import type { Bindings, ContextKey, Project, ProjectImage, ProjectWithMainImage } from "./types";
+import type { Bindings, ContextKey, Project, ProjectImage } from "./types";
 import { CONTEXT_KEYS, getImageUrl, getStudentUrl } from "./types";
 import { CURRENT_YEAR } from "./config";
 import {
@@ -24,6 +24,7 @@ import {
   slugToProgramme,
 } from "./sites";
 import { siteMiddleware } from "./middleware/site";
+import { CARD_SELECT, type ProjectCardRow, buildListingQuery } from "./lib/listing";
 import { authApiRoutes, authPageRoutes } from "./routes/auth";
 import { adminPageRoutes } from "./routes/admin";
 import { adminApiRoutes } from "./routes/admin-api";
@@ -81,12 +82,7 @@ app.use(
 
 type PublicLocale = "nl" | "en";
 
-type LocalizedProject = ProjectWithMainImage & {
-  project_title: string;
-  bio: string | null;
-  description: string;
-  location: string | null;
-};
+type LocalizedCard = ProjectCardRow & { project_title: string };
 
 // Per-request site URL — derived from c.var.site.hostname inside handlers.
 function siteUrlFor(site: SiteConfig): string {
@@ -233,14 +229,8 @@ function isAcademicYearSegment(value: string): boolean {
   return /^\d{4}-\d{4}$/.test(value);
 }
 
-function localizeProject(project: ProjectWithMainImage, locale: PublicLocale): LocalizedProject {
-  return {
-    ...project,
-    project_title: getLocalizedProjectTitle(project, locale),
-    bio: getLocalizedProjectBio(project, locale),
-    description: getLocalizedProjectDescription(project, locale),
-    location: getLocalizedProjectLocation(project, locale) || null,
-  };
+function localizeCard(project: ProjectCardRow, locale: PublicLocale): LocalizedCard {
+  return { ...project, project_title: getLocalizedProjectTitle(project, locale) };
 }
 
 type ListingOptions = {
@@ -266,35 +256,12 @@ const renderListing = async (c: Context<{ Bindings: Bindings }>, options: Listin
 
   const programmesToShow: ProgrammeCode[] = programme ? [programme] : site.programmes;
 
-  let query = `SELECT p.*,
-    (
-      SELECT cloudflare_id
-      FROM project_images
-      WHERE project_id = p.id AND type = 'web'
-      ORDER BY sort_order ASC, id ASC
-      LIMIT 1
-    ) AS main_image_id
-    FROM projects p
-    WHERE p.academic_year = ? AND p.status = 'published'`;
-  const params: string[] = [year];
-
-  if (programmesToShow.length > 0) {
-    query += ` AND p.program IN (${programmesToShow.map(() => "?").join(",")})`;
-    params.push(...programmesToShow);
-  }
-
-  if (context) {
-    query += " AND p.context = ?";
-    params.push(context);
-  }
-
-  query += " ORDER BY p.sort_name";
-
-  const { results: projects } = await c.env.DB.prepare(query)
+  const { sql, params } = buildListingQuery({ year, programmes: programmesToShow, context });
+  const { results: projects } = await c.env.DB.prepare(sql)
     .bind(...params)
-    .all<ProjectWithMainImage>();
+    .all<ProjectCardRow>();
 
-  const localizedProjects = projects.map((project) => localizeProject(project, locale));
+  const localizedProjects = projects.map((project) => localizeCard(project, locale));
 
   if (localizedProjects.length === 0 && !context && !programme) {
     return c.html(
@@ -493,30 +460,21 @@ app.get("/api/search", async (c) => {
     .slice(0, 60)
     .map((project) => project.id);
   const params: string[] = [...site.programmes, ...ids];
-  conditions.push(`projects.id IN (${ids.map(() => "?").join(",")})`);
+  conditions.push(`id IN (${ids.map(() => "?").join(",")})`);
 
   const { results } = ids.length
     ? await c.env.DB.prepare(
-        `SELECT
-       projects.*,
-       (
-         SELECT cloudflare_id
-         FROM project_images
-         WHERE project_images.project_id = projects.id
-           AND project_images.type = 'web'
-         ORDER BY sort_order ASC
-         LIMIT 1
-       ) AS main_image_id
-     FROM projects
-     WHERE ${conditions.join(" AND ")}
-     ORDER BY sort_name
+        `SELECT ${CARD_SELECT}
+     FROM projects p
+     WHERE ${conditions.map((condition) => `p.${condition}`).join(" AND ")}
+     ORDER BY p.sort_name
      LIMIT 60`
       )
         .bind(...params)
-        .all<ProjectWithMainImage>()
+        .all<ProjectCardRow>()
     : { results: [] };
 
-  const localizedResults = results.map((project) => localizeProject(project, locale));
+  const localizedResults = results.map((project) => localizeCard(project, locale));
 
   if (wantsHtml) {
     const cardsHtml = renderToString(
@@ -714,37 +672,12 @@ app.get("/:locale/archive", async (c) => {
 
   const years = yearResults.map((r) => r.academic_year);
 
-  let query = `SELECT p.*,
-    (
-      SELECT cloudflare_id
-      FROM project_images
-      WHERE project_id = p.id AND type = 'web'
-      ORDER BY sort_order ASC, id ASC
-      LIMIT 1
-    ) AS main_image_id
-    FROM projects p`;
-  const params: string[] = [];
-  const conditions: string[] = ["p.status = 'published'", `p.program IN (${programmePlaceholders})`];
-  params.push(...site.programmes);
-
-  if (year) {
-    conditions.push("p.academic_year = ?");
-    params.push(year);
-  }
-
-  if (context) {
-    conditions.push("p.context = ?");
-    params.push(context);
-  }
-
-  query += " WHERE " + conditions.join(" AND ");
-  query += " ORDER BY p.sort_name";
-
-  const { results: projects } = await c.env.DB.prepare(query)
+  const { sql, params } = buildListingQuery({ year, programmes: site.programmes, context });
+  const { results: projects } = await c.env.DB.prepare(sql)
     .bind(...params)
-    .all<ProjectWithMainImage>();
+    .all<ProjectCardRow>();
 
-  const localizedProjects = projects.map((project) => localizeProject(project, locale));
+  const localizedProjects = projects.map((project) => localizeCard(project, locale));
 
   const { results: countResult } = await c.env.DB.prepare(
     `SELECT COUNT(*) as count FROM projects

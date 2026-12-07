@@ -109,7 +109,10 @@ export function normalizeContextKey(input: string | null | undefined): ContextKe
   return CONTEXT_ALIASES[normalized] ?? null;
 }
 
-export function getLocalizedProjectTitle(project: Project, locale: PublicLocale): string {
+export function getLocalizedProjectTitle(
+  project: Pick<Project, "project_title_en" | "project_title_nl">,
+  locale: PublicLocale
+): string {
   if (locale === "nl") {
     return project.project_title_nl || project.project_title_en || "";
   }
