@@ -1,12 +1,12 @@
 import type { FC } from "hono/jsx";
-import type { ProjectWithMainImage } from "../types";
+import type { ProjectCardRow } from "../lib/listing";
 import { getImageUrl, getStudentUrl } from "../types";
 import type { ProgrammeCode } from "../sites";
 import { PROGRAMME_CODES } from "../sites";
 import { getProgrammeLabel } from "../lib/i18n";
 
 type ProjectCardProps = {
-  project: ProjectWithMainImage;
+  project: ProjectCardRow & { project_title?: string };
   localePrefix: "en" | "nl";
   showYear?: boolean;
   showProgramme?: boolean;

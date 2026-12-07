@@ -117,7 +117,10 @@ export function getImageUrl(imageId: string | null | undefined, variant: ImageVa
 // programme as a path segment: /:locale/:year/:programme/students/:slug/.
 // Projects without a programme (legacy data) fall back to the pre-programme
 // path; the server redirects those to the canonical URL when possible.
-export function getStudentUrl(project: Project, localePrefix?: string): string {
+export function getStudentUrl(
+  project: Pick<Project, "program" | "academic_year" | "slug">,
+  localePrefix?: string
+): string {
   const prefix = localePrefix ? `/${localePrefix}` : "";
   const programmeSlug = project.program ? programmeToSlug(project.program as ProgrammeCode) : null;
   if (programmeSlug) {
